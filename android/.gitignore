@@ -11,3 +11,10 @@ GeneratedPluginRegistrant.java
 key.properties
 **/*.keystore
 **/*.jks
+
+# Build output and crash logs
+/build/
+/app/build/
+/app/.cxx/
+/.kotlin/
+hs_err_pid*.log

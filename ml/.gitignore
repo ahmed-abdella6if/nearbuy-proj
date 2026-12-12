@@ -1,0 +1,5 @@
+# Training environment and downloaded photos (not part of the app)
+.venv/
+dataset/
+out/
+__pycache__/
