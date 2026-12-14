@@ -1,7 +1,9 @@
 import 'package:aha/app_state.dart';
 import 'package:aha/pages/log_in.dart';
+import 'package:aha/utils/ui.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:aha/widgets/auth_input.dart';
 
 // 📍 LOCATION PACKAGES
 import 'package:geolocator/geolocator.dart';
@@ -29,8 +31,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   // 📍 GET LOCATION FROM GPS
   Future<String> _getLocation() async {
+    try {
+      return await _readLocation().timeout(const Duration(seconds: 15));
+    } catch (_) {
+      return ''; // location is optional at sign-up
+    }
+  }
+
+  Future<String> _readLocation() async {
     bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) return "Location disabled";
+    if (!serviceEnabled) return '';
 
     LocationPermission permission = await Geolocator.checkPermission();
 
@@ -38,8 +48,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
       permission = await Geolocator.requestPermission();
     }
 
-    if (permission == LocationPermission.deniedForever) {
-      return "Permission denied";
+    if (permission == LocationPermission.denied ||
+        permission == LocationPermission.deniedForever) {
+      return '';
     }
 
     Position position = await Geolocator.getCurrentPosition(
@@ -62,33 +73,28 @@ class _RegisterScreenState extends State<RegisterScreen> {
     try {
       final location = await _getLocation();
 
-      // 1. Sign up
       final res = await supabase.auth.signUp(
         email: emailController.text.trim(),
-        password: passwordController.text.trim(),
+        password: passwordController.text,
+        // A database trigger copies these into the Users table.
+        data: {
+          'name': nameController.text.trim(),
+          'phone': phoneController.text.trim(),
+          'address': addressController.text.trim(),
+          'location': location,
+          'preferred_language': AppState.language.value,
+        },
       );
-
       final user = res.user;
+      if (user == null) throw Exception('Signup failed');
 
-      if (user == null) {
-        throw Exception("Signup failed");
+      // Supabase returns a user with no identities when the email is taken.
+      if (user.identities != null && user.identities!.isEmpty) {
+        throw const AuthException('User already registered', code: 'user_already_exists');
       }
 
-// بعد إنشاء الحساب → خزّن البيانات في Users table
-      await supabase.from('Users').upsert({
-        'id': user.id,
-        'name': nameController.text.trim(),
-        'email': emailController.text.trim(),
-        'phone': phoneController.text.trim(),
-        'address': addressController.text.trim(),
-        'location': location,
-        'preferred_language': AppState.language.value,
-        'role': 'customer',
-      });
-
-
-      if (user != null) {
-        // 2. Save to Users table
+      // If already logged in (no email confirmation), make sure the row is complete.
+      if (res.session != null) {
         await supabase.from('Users').upsert({
           'id': user.id,
           'name': nameController.text.trim(),
@@ -97,32 +103,22 @@ class _RegisterScreenState extends State<RegisterScreen> {
           'address': addressController.text.trim(),
           'location': location,
           'preferred_language': AppState.language.value,
-
-          // 🔥 NEW (مهم للمستقبل)
           'role': 'customer',
         });
-
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                AppState.language.value == 'en'
-                    ? 'Account created successfully'
-                    : 'تم إنشاء الحساب بنجاح'
-              ),
-            ),
-          );
-
-          Navigator.pushReplacementNamed(context, LoginScreen.routeName);
-        }
+        await supabase.auth.signOut();
       }
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString()),
-          backgroundColor: Colors.red,
-        ),
+
+      if (!mounted) return;
+      showMessage(
+        context,
+        res.session != null
+            ? tr('Account created! Please log in.', 'تم إنشاء الحساب! سجل الدخول الآن.')
+            : tr('Account created! Check your email to confirm it, then log in.',
+                'تم إنشاء الحساب! أكد بريدك الإلكتروني ثم سجل الدخول.'),
       );
+      Navigator.pushReplacementNamed(context, LoginScreen.routeName);
+    } catch (e) {
+      if (mounted) showMessage(context, friendlyError(e), error: true);
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -147,7 +143,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           valueListenable: AppState.language,
           builder: (context, lang, _) {
             final primary =
-            isDark ? Colors.lightBlueAccent : const Color(0xFF2E7D32);
+            Theme.of(context).colorScheme.primary;
             final bg =
             isDark ? const Color(0xFF121212) : Colors.white;
 
@@ -181,44 +177,41 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
                       const SizedBox(height: 25),
 
-                      _CustomInput(
+                      AuthInput(
                         label: lang == 'en' ? 'Full Name' : 'الاسم بالكامل',
                         controller: nameController,
                         icon: Icons.person_outline,
-                        isDark: isDark,
                       ),
 
-                      _CustomInput(
+                      AuthInput(
                         label: lang == 'en'
                             ? 'Email'
                             : 'البريد الإلكتروني',
                         controller: emailController,
                         icon: Icons.email_outlined,
-                        isDark: isDark,
                         keyboardType: TextInputType.emailAddress,
                       ),
 
-                      _CustomInput(
+                      AuthInput(
                         label: lang == 'en' ? 'Phone' : 'رقم الهاتف',
                         controller: phoneController,
                         icon: Icons.phone_android_outlined,
-                        isDark: isDark,
                         keyboardType: TextInputType.phone,
                       ),
 
-                      _CustomInput(
+                      AuthInput(
                         label: lang == 'en' ? 'Address' : 'العنوان',
                         controller: addressController,
                         icon: Icons.home_outlined,
-                        isDark: isDark,
                       ),
 
-                      _CustomInput(
+                      AuthInput(
                         label: lang == 'en' ? 'Password' : 'كلمة المرور',
                         controller: passwordController,
                         icon: Icons.lock_outline,
-                        isDark: isDark,
                         isPass: true,
+                        checkLength: true,
+                        action: TextInputAction.done,
                       ),
 
                       const SizedBox(height: 30),
@@ -255,56 +248,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
           },
         );
       },
-    );
-  }
-}
-
-// 🔧 INPUT WIDGET
-class _CustomInput extends StatelessWidget {
-  final String label;
-  final TextEditingController controller;
-  final IconData icon;
-  final bool isDark;
-  final bool isPass;
-  final TextInputType keyboardType;
-
-  const _CustomInput({
-    required this.label,
-    required this.controller,
-    required this.icon,
-    required this.isDark,
-    this.isPass = false,
-    this.keyboardType = TextInputType.text,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: TextFormField(
-        controller: controller,
-        obscureText: isPass,
-        keyboardType: keyboardType,
-        style: TextStyle(
-          color: isDark ? Colors.white : Colors.black87,
-        ),
-        validator: (val) =>
-        val == null || val.isEmpty ? 'Required' : null,
-        decoration: InputDecoration(
-          prefixIcon: Icon(
-            icon,
-            color: isDark ? Colors.lightBlueAccent : const Color(0xFF2E7D32),
-          ),
-          labelText: label,
-          filled: true,
-          fillColor:
-          isDark ? const Color(0xFF2A2A2A) : Colors.grey.shade100,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(15),
-            borderSide: BorderSide.none,
-          ),
-        ),
-      ),
     );
   }
 }

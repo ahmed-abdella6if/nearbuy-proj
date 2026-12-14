@@ -30,9 +30,17 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<bool>(
       valueListenable: AppState.isDarkMode,
-      builder: (context, isDark, _) {
+      builder: (context, isDark, _) => ValueListenableBuilder<String>(
+        valueListenable: AppState.language,
+        builder: (context, lang, _) {
         return MaterialApp(
+          title: 'NearBuy',
           debugShowCheckedModeBanner: false,
+          // Arabic reads right-to-left.
+          builder: (context, child) => Directionality(
+            textDirection: lang == 'ar' ? TextDirection.rtl : TextDirection.ltr,
+            child: child!,
+          ),
 
           //  THEMES
           theme: AppTheme.lightTheme,
@@ -53,7 +61,8 @@ class MyApp extends StatelessWidget {
 
           },
         );
-      },
+        },
+      ),
     );
   }
 }

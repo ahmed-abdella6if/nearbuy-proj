@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import 'package:aha/app_state.dart';
+import 'package:aha/utils/ui.dart';
 
 class Product {
   final String id;
@@ -8,7 +10,6 @@ class Product {
   final double price;
   final String imageUrl;
   final String category;
-  bool isFavorite;
 
   Product({
     required this.id,
@@ -16,20 +17,19 @@ class Product {
     required this.price,
     required this.imageUrl,
     required this.category,
-    this.isFavorite = false,
   });
 
   factory Product.fromMap(Map<String, dynamic> map, String lang) {
+    final en = (map['EnglishProductName'] ?? '').toString();
+    final ar = (map['ArabicPrtoductName'] ?? '').toString();
     return Product(
-      id: map['id'],
-      name: lang == 'ar'
-          ? map['ArabicPrtoductName'] ?? ''
-          : map['EnglishProductName'] ?? '',
+      id: map['id'].toString(),
+      name: lang == 'ar' && ar.isNotEmpty ? ar : en,
       category: lang == 'ar'
-          ? map['ArabicCategory'] ?? 'الكل'
-          : map['EnglishCategory'] ?? 'All',
-      price: (map['price'] as num).toDouble(),
-      imageUrl: map['image'] ?? '',
+          ? (map['ArabicCategory'] ?? 'أخرى').toString()
+          : (map['EnglishCategory'] ?? 'Other').toString(),
+      price: toNum(map['price']).toDouble(),
+      imageUrl: (map['image'] ?? '').toString(),
     );
   }
 }
@@ -42,291 +42,227 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen>
-    with SingleTickerProviderStateMixin {
-  late TabController _tabController;
-
-  List<Product> products = [];
-  List<String> categories = [];
-  List<Map<String, dynamic>> liveOffers = []; // 🔥 REALTIME
-
-  bool isLoading = true;
-  String searchQuery = '';
-  bool showSearch = false;
-
-  Map<String, bool> hoverStates = {};
+class _HomeScreenState extends State<HomeScreen> {
+  List<Map<String, dynamic>> _rows = [];
+  bool _loading = true;
+  String? _error;
+  String _search = '';
+  bool _showSearch = false;
+  String? _category; // null = all
 
   @override
   void initState() {
     super.initState();
-    fetchProducts();
-    _listenToOffers(); // 🔥 realtime start
+    _fetch();
+    AppState.language.addListener(_onLanguage);
   }
 
   @override
   void dispose() {
-    _tabController.dispose();
+    AppState.language.removeListener(_onLanguage);
     super.dispose();
   }
 
-  // -----------------------------
-  // 🔥 REALTIME OFFERS
-  // -----------------------------
-  void _listenToOffers() {
-    Supabase.instance.client
-        .channel('offers-live')
-        .onPostgresChanges(
-      event: PostgresChangeEvent.insert,
-      schema: 'public',
-      table: 'order_responses',
-      callback: (payload) {
-        setState(() {
-          liveOffers.insert(0, payload.newRecord);
-        });
+  void _onLanguage() => setState(() => _category = null);
 
-        print("🔥 NEW OFFER: ${payload.newRecord}");
-      },
-    )
-        .subscribe();
-  }
-
-  // -----------------------------
-  // FETCH PRODUCTS
-  // -----------------------------
-  Future<void> fetchProducts() async {
+  Future<void> _fetch() async {
+    setState(() {
+      _loading = _rows.isEmpty;
+      _error = null;
+    });
     try {
-      final lang = AppState.language.value;
-
-      final data = await Supabase.instance.client
-          .from('Products')
-          .select();
-
-      final loadedProducts =
-      (data as List).map((e) => Product.fromMap(e, lang)).toList();
-
-      final cats = <String>{};
-      cats.add(lang == 'ar' ? 'الكل' : 'All');
-
-      for (var p in loadedProducts) {
-        cats.add(p.category);
-      }
-
+      final data = await Supabase.instance.client.from('Products').select();
+      if (!mounted) return;
       setState(() {
-        products = loadedProducts;
-        categories = cats.toList();
-        _tabController =
-            TabController(length: categories.length, vsync: this);
-        isLoading = false;
+        _rows = List<Map<String, dynamic>>.from(data);
+        _loading = false;
       });
     } catch (e) {
-      debugPrint('❌ Error: $e');
-      setState(() => isLoading = false);
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = friendlyError(e);
+      });
     }
-  }
-
-  List<Product> getProductsByCategory(String category) {
-    final all = AppState.language.value == 'ar' ? 'الكل' : 'All';
-
-    var filtered = category == all
-        ? products
-        : products.where((p) => p.category == category).toList();
-
-    if (searchQuery.isNotEmpty) {
-      filtered = filtered
-          .where((p) =>
-          p.name.toLowerCase().contains(searchQuery.toLowerCase()))
-          .toList();
-    }
-
-    return filtered;
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final lang = AppState.language.value;
+    final products = _rows.map((r) => Product.fromMap(r, lang)).toList();
+    final categories = products.map((p) => p.category).toSet().toList()..sort();
+    final q = _search.trim().toLowerCase();
+    final visible = products
+        .where((p) => _category == null || p.category == _category)
+        .where((p) => q.isEmpty || p.name.toLowerCase().contains(q))
+        .toList();
 
-    return ValueListenableBuilder<String>(
-      valueListenable: AppState.language,
-      builder: (context, lang, _) {
-        return Scaffold(
-          appBar: AppBar(
-            title: !showSearch
-                ? const Text('Near Buy')
-                : TextField(
-              autofocus: true,
-              decoration: const InputDecoration(
-                hintText: 'Search...',
-              ),
-              onChanged: (value) =>
-                  setState(() => searchQuery = value),
-            ),
-            actions: [
-              IconButton(
-                onPressed: () {
-                  setState(() {
-                    showSearch = !showSearch;
-                    if (!showSearch) searchQuery = '';
-                  });
-                },
-                icon: Icon(showSearch ? Icons.close : Icons.search),
+    return Scaffold(
+      appBar: AppBar(
+        title: _showSearch
+            ? TextField(
+                autofocus: true,
+                style: const TextStyle(color: Colors.white),
+                cursorColor: Colors.white,
+                decoration: InputDecoration(
+                  hintText: tr('Search products...', 'ابحث عن منتج...'),
+                  hintStyle: const TextStyle(color: Colors.white70),
+                  border: InputBorder.none,
+                ),
+                onChanged: (v) => setState(() => _search = v),
               )
-            ],
-            bottom: isLoading
-                ? null
-                : TabBar(
-              controller: _tabController,
-              isScrollable: true,
-              indicatorColor: Colors.white,
+            : const Text('NearBuy', style: TextStyle(fontWeight: FontWeight.bold)),
+        actions: [
+          IconButton(
+            tooltip: _showSearch ? tr('Close search', 'إغلاق البحث') : tr('Search', 'بحث'),
+            icon: Icon(_showSearch ? Icons.close : Icons.search),
+            onPressed: () => setState(() {
+              _showSearch = !_showSearch;
+              if (!_showSearch) _search = '';
+            }),
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null && _rows.isEmpty
+              ? EmptyState(
+                  icon: Icons.wifi_off,
+                  message: _error!,
+                  actionLabel: tr('Try again', 'حاول مرة أخرى'),
+                  onAction: _fetch,
+                )
+              : Column(
+                  children: [
+                    SizedBox(
+                      height: 56,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        children: [
+                          _chip(tr('All', 'الكل'), _category == null, () => setState(() => _category = null)),
+                          for (final c in categories)
+                            _chip(c, _category == c, () => setState(() => _category = c)),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: RefreshIndicator(
+                        onRefresh: _fetch,
+                        child: visible.isEmpty
+                            ? ListView(children: [
+                                const SizedBox(height: 80),
+                                EmptyState(
+                                  icon: Icons.search_off,
+                                  message: tr('No products found', 'لا توجد منتجات'),
+                                ),
+                              ])
+                            : ValueListenableBuilder<List<Map<String, dynamic>>>(
+                                valueListenable: AppState.cart,
+                                builder: (context, cart, _) => GridView.builder(
+                                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                                  itemCount: visible.length,
+                                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                                    maxCrossAxisExtent: 220,
+                                    mainAxisSpacing: 12,
+                                    crossAxisSpacing: 12,
+                                    childAspectRatio: 0.62,
+                                  ),
+                                  itemBuilder: (context, i) => _productCard(visible[i], cart),
+                                ),
+                              ),
+                      ),
+                    ),
+                  ],
+                ),
+    );
+  }
 
-              // selected tab text color
-              labelColor: Colors.white,
+  Widget _chip(String label, bool selected, VoidCallback onTap) => Padding(
+        padding: const EdgeInsetsDirectional.only(end: 8),
+        child: ChoiceChip(label: Text(label), selected: selected, onSelected: (_) => onTap()),
+      );
 
-              // unselected tab text color
-              unselectedLabelColor: Colors.white70,
+  Widget _productCard(Product p, List<Map<String, dynamic>> cart) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final cartIndex = cart.indexWhere((item) => item['id'] == p.id);
+    final quantity = cartIndex >= 0 ? cart[cartIndex]['quantity'] as int : 0;
 
-              tabs: categories.map((c) => Tab(text: c)).toList(),
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      elevation: 1.5,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: Container(
+              color: Colors.white,
+              padding: const EdgeInsets.all(8),
+              child: NetImage(p.imageUrl, fit: BoxFit.contain),
             ),
           ),
-
-          // -----------------------------
-          // BODY
-          // -----------------------------
-          body: isLoading
-              ? const Center(child: CircularProgressIndicator())
-              : Column(
-            children: [
-              // 🔥 LIVE OFFERS BANNER
-              if (liveOffers.isNotEmpty)
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  margin: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Colors.green.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    "🔥 New Offer: ${liveOffers.first['total_price']} EGP",
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-
-              // PRODUCTS GRID
-              Expanded(
-                child: TabBarView(
-                  controller: _tabController,
-                  children: categories.map((category) {
-                    final filtered =
-                    getProductsByCategory(category);
-
-                    if (filtered.isEmpty) {
-                      return const Center(
-                          child: Text("No products"));
-                    }
-
-                    return ValueListenableBuilder<
-                        List<Map<String, dynamic>>>(
-                      valueListenable: AppState.cart,
-                      builder: (context, cart, _) {
-                        return GridView.builder(
-                          padding: const EdgeInsets.all(12),
-                          itemCount: filtered.length,
-                          gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 2,
-                            mainAxisSpacing: 14,
-                            crossAxisSpacing: 12,
-                            childAspectRatio: 0.65,
-                          ),
-                          itemBuilder: (context, index) {
-                            final product = filtered[index];
-
-                            final cartIndex = cart.indexWhere(
-                                    (item) =>
-                                item['id'] == product.id);
-
-                            final inCart = cartIndex != -1;
-                            final quantity = inCart
-                                ? cart[cartIndex]['quantity']
-                                : 0;
-
-                            return Card(
-                              child: Column(
-                                children: [
-                                  Expanded(
-                                    child: Image.network(
-                                      product.imageUrl,
-                                      fit: BoxFit.cover,
-                                    ),
-                                  ),
-                                  Padding(
-                                    padding: const EdgeInsets.only(left: 8, top: 8),
-                                    child: Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: Text(product.name),
-                                    ),
-                                  ),
-                                  Text(
-                                    "${product.price - 2}-${product.price + 2} EGP",
-                                  ),
-
-                                  inCart
-                                      ? Row(
-                                    mainAxisAlignment:
-                                    MainAxisAlignment
-                                        .spaceBetween,
-                                    children: [
-                                      IconButton(
-                                        icon:
-                                        const Icon(Icons.remove),
-                                        onPressed: () {
-                                          AppState.updateQuantity(
-                                              cartIndex,
-                                              quantity - 1);
-                                        },
-                                      ),
-                                      Text('$quantity'),
-                                      IconButton(
-                                        icon:
-                                        const Icon(Icons.add),
-                                        onPressed: () {
-                                          AppState.updateQuantity(
-                                              cartIndex,
-                                              quantity + 1);
-                                        },
-                                      ),
-                                    ],
-                                  )
-                                      : IconButton(
-                                    icon: const Icon(
-                                        Icons.shopping_cart),
-                                    onPressed: () {
-                                      AppState.addToCart({
-                                        'id': product.id,
-                                        'name': product.name,
-                                        'price': product.price,
-                                        'photoUrl':
-                                        product.imageUrl,
-                                        'category':
-                                        product.category,
-                                        'quantity': 1,
-                                      });
-                                    },
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        );
-                      },
-                    );
-                  }).toList(),
-                ),
-              ),
-            ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+            child: Text(
+              p.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w600, height: 1.2),
+            ),
           ),
-        );
-      },
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 4, 10, 0),
+            child: Text(
+              priceRange(p.price),
+              style: TextStyle(color: primary, fontWeight: FontWeight.bold, fontSize: 12.5),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: quantity == 0
+                ? FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    icon: const Icon(Icons.add_shopping_cart, size: 18),
+                    label: Text(tr('Add', 'أضف')),
+                    onPressed: () => addToCartWithMessage(context, {
+                      'id': p.id,
+                      'name': p.name,
+                      'price': p.price,
+                      'photoUrl': p.imageUrl,
+                      'category': p.category,
+                    }),
+                  )
+                : Container(
+                    decoration: BoxDecoration(
+                      color: primary.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: tr('Remove one', 'إزالة واحد'),
+                          icon: Icon(quantity == 1 ? Icons.delete_outline : Icons.remove, color: primary),
+                          onPressed: () => AppState.updateQuantity(cartIndex, quantity - 1),
+                        ),
+                        Text('$quantity', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: tr('Add one', 'إضافة واحد'),
+                          icon: Icon(Icons.add, color: primary),
+                          onPressed: () => AppState.updateQuantity(cartIndex, quantity + 1),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+        ],
+      ),
     );
   }
 }

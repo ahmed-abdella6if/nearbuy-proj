@@ -14,7 +14,6 @@ class SettingsScreen extends StatelessWidget {
 
         return Scaffold(
           appBar: AppBar(
-            backgroundColor: colors.primary,
             title: ValueListenableBuilder<String>(
               valueListenable: AppState.language,
               builder: (context, lang, _) {
@@ -54,6 +53,9 @@ class SettingsScreen extends StatelessWidget {
                           );
                         },
                       ),
+                      subtitle: Text(AppState.language.value == 'en'
+                          ? 'Show a message when a supermarket sends you an offer'
+                          : 'إظهار رسالة عندما يرسل لك سوبر ماركت عرضاً'),
                       value: enabled,
                       activeColor: colors.primary,
                       onChanged: (value) => AppState.toggleNotifications(),

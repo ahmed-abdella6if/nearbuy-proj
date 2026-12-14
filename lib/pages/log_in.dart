@@ -3,9 +3,12 @@
 // -------------------
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:aha/widgets/auth_input.dart';
 import 'package:aha/app_state.dart';
 import 'package:aha/roote.dart';
 import 'package:aha/pages/register.dart';
+import 'package:aha/services/profile_service.dart';
+import 'package:aha/utils/ui.dart';
 
 class LoginScreen extends StatefulWidget {
   static const String routeName = 'login_screen';
@@ -62,7 +65,7 @@ class _LoginScreenState extends State<LoginScreen>
     try {
       final res = await supabase.auth.signInWithPassword(
         email: emailController.text.trim(),
-        password: passwordController.text.trim(),
+        password: passwordController.text,
       );
 
       if (res.session != null) {
@@ -80,27 +83,22 @@ class _LoginScreenState extends State<LoginScreen>
           // not the phone app, so sign them out with a message.
           await supabase.auth.signOut();
           _showSnackBar(
-            'This is a supermarket account. Please use the NearBuy dashboard website.',
+            tr('This is a supermarket account. Please use the NearBuy dashboard website.',
+                'هذا حساب سوبر ماركت. من فضلك استخدم موقع لوحة تحكم NearBuy.'),
             isError: true,
           );
         } else {
           // 👤 Normal customer
           AppState.role = 'customer';
+          await ProfileService.load().catchError((_) => null);
 
           if (mounted) {
-            Navigator.pushReplacementNamed(
-              context,
-              RootScreen.routeName,
-            );
+            Navigator.pushNamedAndRemoveUntil(context, RootScreen.routeName, (_) => false);
           }
         }
       }
-    } on PostgrestException catch (e) {
-      _showSnackBar("Database error: ${e.message}", isError: true);
-    } on AuthException catch (e) {
-      _showSnackBar(e.message, isError: true);
     } catch (e) {
-      _showSnackBar(e.toString(), isError: true);
+      _showSnackBar(friendlyError(e), isError: true);
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -124,7 +122,7 @@ class _LoginScreenState extends State<LoginScreen>
         return ValueListenableBuilder<String>(
           valueListenable: AppState.language,
           builder: (context, lang, _) {
-            final primary = isDark ? Colors.lightBlueAccent : const Color(0xFF2E7D32);
+            final primary = Theme.of(context).colorScheme.primary;
             final bg = isDark ? const Color(0xFF121212) : Colors.grey.shade100;
             final card = isDark ? const Color(0xFF1E1E1E) : Colors.white;
 
@@ -169,20 +167,19 @@ class _LoginScreenState extends State<LoginScreen>
                           ),
                           const SizedBox(height: 30),
 
-                          _CustomInput(
+                          AuthInput(
                             label: lang == 'en' ? 'Email' : 'البريد الإلكتروني',
                             controller: emailController,
                             icon: Icons.email_outlined,
-                            isDark: isDark,
                             keyboardType: TextInputType.emailAddress,
                           ),
 
-                          _CustomInput(
+                          AuthInput(
                             label: lang == 'en' ? 'Password' : 'كلمة المرور',
                             controller: passwordController,
                             icon: Icons.lock_outline,
-                            isDark: isDark,
                             isPass: true,
+                            action: TextInputAction.done,
                           ),
 
                           const SizedBox(height: 20),
@@ -237,57 +234,6 @@ class _LoginScreenState extends State<LoginScreen>
           },
         );
       },
-    );
-  }
-}
-
-// ----------------------
-// Custom Input Widget
-// ----------------------
-class _CustomInput extends StatelessWidget {
-  final String label;
-  final TextEditingController controller;
-  final IconData icon;
-  final bool isDark;
-  final bool isPass;
-  final TextInputType keyboardType;
-
-  const _CustomInput({
-    required this.label,
-    required this.controller,
-    required this.icon,
-    required this.isDark,
-    this.isPass = false,
-    this.keyboardType = TextInputType.text,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: TextFormField(
-        controller: controller,
-        obscureText: isPass,
-        keyboardType: keyboardType,
-        style: TextStyle(color: isDark ? Colors.white : Colors.black87),
-        validator: (value) {
-          if (value == null || value.isEmpty) {
-            return AppState.language.value == 'en' ? 'Required' : 'مطلوب';
-          }
-          return null;
-        },
-        decoration: InputDecoration(
-          prefixIcon: Icon(icon,
-              color: isDark ? Colors.lightBlueAccent : const Color(0xFF2E7D32)),
-          labelText: label,
-          filled: true,
-          fillColor: isDark ? const Color(0xFF2A2A2A) : Colors.grey.shade100,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(15),
-            borderSide: BorderSide.none,
-          ),
-        ),
-      ),
     );
   }
 }

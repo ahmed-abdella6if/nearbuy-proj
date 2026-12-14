@@ -11,6 +11,15 @@ class AppState {
 
   static ValueNotifier<List<Map<String, dynamic>>> cart = ValueNotifier([]);
 
+  /// Selected bottom tab (0 Home, 1 AI, 2 Cart, 3 Profile).
+  static ValueNotifier<int> tabIndex = ValueNotifier(0);
+
+  /// Logged-in customer's profile, shared by Profile and Edit Profile.
+  static ValueNotifier<Map<String, dynamic>?> profile = ValueNotifier(null);
+
+  static int get cartCount =>
+      cart.value.fold<int>(0, (sum, item) => sum + ((item['quantity'] ?? 1) as int));
+
   static void toggleDarkMode() {
     isDarkMode.value = !isDarkMode.value;
     _saveBool('darkMode', isDarkMode.value);
@@ -47,10 +56,21 @@ class AppState {
     cart.value = newList;
   }
 
+  /// Sets an item's quantity; 0 or less removes it from the cart.
   static void updateQuantity(int index, int quantity) {
     final newList = List<Map<String, dynamic>>.from(cart.value);
-    newList[index] = {...newList[index], 'quantity': quantity};
+    if (quantity <= 0) {
+      newList.removeAt(index);
+    } else {
+      newList[index] = {...newList[index], 'quantity': quantity};
+    }
     cart.value = newList;
+  }
+
+  static void clearSession() {
+    cart.value = [];
+    profile.value = null;
+    tabIndex.value = 0;
   }
 
   static Future<void> load() async {

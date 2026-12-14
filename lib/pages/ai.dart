@@ -1,6 +1,5 @@
 import 'dart:io' show File;
 
-import 'package:aha/pages/cart.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -9,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:aha/app_state.dart';
 import 'package:aha/data/meals.dart';
 import 'package:aha/services/meal_classifier.dart';
+import 'package:aha/utils/ui.dart';
 
 /// Represents one ingredient detected by the AI model, together with the
 /// matching product (if any) found in Supabase.
@@ -164,28 +164,43 @@ class _AiScreenState extends State<AiScreen> {
     final product = ingredient.product;
     if (product == null) return;
 
-    AppState.addToCart({
-      'id': product['id'],
-      'name': product['EnglishProductName'] ??
-          product['ArabicPrtoductName'] ??
-          ingredient.name,
-      'price': product['price'] ?? 0,
+    addToCartWithMessage(context, {
+      'id': product['id'].toString(),
+      'name': (AppState.language.value == 'ar' && (product['ArabicPrtoductName'] ?? '').toString().isNotEmpty
+              ? product['ArabicPrtoductName']
+              : product['EnglishProductName'] ?? ingredient.name)
+          .toString(),
+      'price': toNum(product['price']).toDouble(),
       'photoUrl': product['image'] ?? '',
     });
-
-    setState(() {
-      ingredient.addedToCart = true;
-    });
-
-    _showMessage('Added to cart: ${product['EnglishProductName'] ?? ingredient.name}');
+    setState(() => ingredient.addedToCart = true);
   }
 
-  void _goToCart() {
-    Navigator.push(
+  void _addAllToCart() {
+    final toAdd = detectedIngredients.where((i) => i.isFound && !i.addedToCart).toList();
+    for (final i in toAdd) {
+      final p = i.product!;
+      AppState.addToCart({
+        'id': p['id'].toString(),
+        'name': (p['EnglishProductName'] ?? i.name).toString(),
+        'price': toNum(p['price']).toDouble(),
+        'photoUrl': p['image'] ?? '',
+      });
+      i.addedToCart = true;
+    }
+    setState(() {});
+    showMessage(
       context,
-      MaterialPageRoute(builder: (_) => const CartScreen()),
+      tr('${toAdd.length} items added to cart', 'تمت إضافة ${toAdd.length} منتجات إلى السلة'),
+      action: SnackBarAction(
+        label: tr('VIEW CART', 'عرض السلة'),
+        textColor: Colors.lightGreenAccent,
+        onPressed: _goToCart,
+      ),
     );
   }
+
+  void _goToCart() => AppState.tabIndex.value = 2;
 
   void _showMessage(String text) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -196,9 +211,13 @@ class _AiScreenState extends State<AiScreen> {
   Widget _buildImagePreview() {
     if (selectedImage == null) {
       return const Center(
-        child: Text(
-          'Tap to select an image',
-          style: TextStyle(fontSize: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.add_a_photo_outlined, size: 48, color: Colors.grey),
+            SizedBox(height: 8),
+            Text('Tap to choose a meal photo', style: TextStyle(fontSize: 16)),
+          ],
         ),
       );
     }
@@ -265,17 +284,17 @@ class _AiScreenState extends State<AiScreen> {
           style: const TextStyle(fontWeight: FontWeight.w600),
         ),
         subtitle: ingredient.isSearching
-            ? const Text('Searching products...')
+            ? Text(tr('Searching products...', 'جاري البحث...'))
             : (product != null
             ? Text(
-          'Average Price ${(product['price'] ?? 0) - 2}-${(product['price'] ?? 0) + 2} EGP',
+          priceRange(toNum(product['price'])),
         )
-            : const Text('Not found in near by supermarkets ')),
+            : Text(tr('Not available yet', 'غير متوفر حالياً'))),
         trailing: (!ingredient.isSearching && product != null)
             ? ElevatedButton(
           onPressed:
           ingredient.addedToCart ? null : () => _addIngredientToCart(ingredient),
-          child: Text(ingredient.addedToCart ? 'Added' : 'Add to Cart'),
+          child: Text(ingredient.addedToCart ? tr('Added', 'تمت الإضافة') : tr('Add', 'أضف')),
         )
             : null,
       ),
@@ -292,7 +311,7 @@ class _AiScreenState extends State<AiScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.shopping_cart),
-            tooltip: 'Go to Cart',
+            tooltip: tr('Go to cart', 'اذهب للسلة'),
             onPressed: _goToCart,
           ),
         ],
@@ -332,7 +351,7 @@ class _AiScreenState extends State<AiScreen> {
                     color: Colors.white,
                   ),
                 )
-                    : const Text('Analyze Image'),
+                    : Text(tr('Find ingredients', 'اعرف المكونات')),
               ),
             ),
 
@@ -378,14 +397,21 @@ class _AiScreenState extends State<AiScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      'Found $foundCount of ${detectedIngredients.length} products',
+                      tr('Found $foundCount of ${detectedIngredients.length}', 'تم العثور على $foundCount من ${detectedIngredients.length}'),
                       style: const TextStyle(fontWeight: FontWeight.bold),
                     ),
-                    TextButton.icon(
-                      onPressed: _goToCart,
-                      icon: const Icon(Icons.shopping_cart),
-                      label: const Text('Go to Cart'),
-                    ),
+                    if (detectedIngredients.any((i) => i.isFound && !i.addedToCart))
+                      FilledButton.icon(
+                        onPressed: _addAllToCart,
+                        icon: const Icon(Icons.add_shopping_cart, size: 18),
+                        label: Text(tr('Add all', 'أضف الكل')),
+                      )
+                    else
+                      TextButton.icon(
+                        onPressed: _goToCart,
+                        icon: const Icon(Icons.shopping_cart),
+                        label: Text(tr('Go to cart', 'اذهب للسلة')),
+                      ),
                   ],
                 ),
               ),

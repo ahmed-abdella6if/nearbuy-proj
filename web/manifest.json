@@ -1,6 +1,6 @@
 {
-    "name": "aha",
-    "short_name": "aha",
+    "name": "NearBuy",
+    "short_name": "NearBuy",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

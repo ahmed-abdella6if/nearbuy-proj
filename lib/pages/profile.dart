@@ -1,8 +1,10 @@
 import 'package:aha/app_state.dart';
-import 'package:aha/pages/orders_screen.dart';
-import 'package:aha/pages/settings.dart';
 import 'package:aha/pages/edit_profile.dart';
 import 'package:aha/pages/log_in.dart';
+import 'package:aha/pages/orders_screen.dart';
+import 'package:aha/pages/settings.dart';
+import 'package:aha/services/profile_service.dart';
+import 'package:aha/utils/ui.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -10,231 +12,140 @@ class ProfileScreen extends StatelessWidget {
   static const String routeName = 'profile_screen';
   const ProfileScreen({super.key});
 
-  Future<void> _showLogoutDialog(BuildContext context) async {
-    final isDark = AppState.isDarkMode.value;
-    final lang = AppState.language.value;
-
-    showDialog(
+  Future<void> _logout(BuildContext context) async {
+    final ok = await showDialog<bool>(
       context: context,
-      barrierDismissible: false,
-      builder: (context) {
-        return Dialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
+      builder: (ctx) => AlertDialog(
+        title: Text(tr('Log out', 'تسجيل الخروج')),
+        content: Text(tr('Are you sure you want to log out?', 'هل أنت متأكد أنك تريد تسجيل الخروج؟')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Cancel', 'إلغاء'))),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(tr('Log out', 'تسجيل الخروج')),
           ),
-          backgroundColor: isDark ? const Color(0xFF1E1E1E) : Colors.white,
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Title
-                Text(
-                  lang == 'en' ? 'Log out' : 'تسجيل الخروج',
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                    color: isDark ? Colors.white : Colors.black,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                // Message
-                Text(
-                  lang == 'en'
-                      ? 'Are you sure you want to log out?'
-                      : 'هل أنت متأكد أنك تريد تسجيل الخروج؟',
-                  style: TextStyle(
-                    fontSize: 15,
-                    color: isDark ? Colors.white70 : Colors.black87,
-                  ),
-                ),
-                const SizedBox(height: 24),
-                // Buttons
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: Text(
-                        lang == 'en' ? 'Cancel' : 'إلغاء',
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: isDark ? Colors.white70 : Colors.black54,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    ElevatedButton(
-                      onPressed: () async {
-                        Navigator.pop(context);
-                        await Supabase.instance.client.auth.signOut();
-                        Navigator.pushReplacementNamed(
-                          context,
-                          LoginScreen.routeName,
-                        );
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.red,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 10,
-                        ),
-                      ),
-                      child: Text(
-                        lang == 'en' ? 'Log out' : 'تسجيل الخروج',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+        ],
+      ),
     );
+    if (ok != true || !context.mounted) return;
+
+    final navigator = Navigator.of(context, rootNavigator: true);
+    ScaffoldMessenger.of(context).clearSnackBars();
+    await Supabase.instance.client.auth.signOut();
+    AppState.clearSession();
+    navigator.pushNamedAndRemoveUntil(LoginScreen.routeName, (_) => false);
   }
 
   @override
   Widget build(BuildContext context) {
-    final user = Supabase.instance.client.auth.currentUser;
-    final name = user?.userMetadata?['name'] ?? 'User';
+    final primary = Theme.of(context).colorScheme.primary;
 
-    return ValueListenableBuilder(
-      valueListenable: AppState.isDarkMode,
-      builder: (context, bool isDark, _) {
-        return ValueListenableBuilder(
-          valueListenable: AppState.language,
-          builder: (context, String lang, _) {
-            return Scaffold(
-              backgroundColor: isDark ? const Color(0xFF121212) : Colors.white,
-              appBar: AppBar(
-                backgroundColor:
-                isDark ? const Color(0xFF1E1E1E) : Colors.white,
-                elevation: 0,
-                title: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    lang == 'en' ? 'Near Buy' : 'Near Buy',
-                    style: TextStyle(
-                      color:
-                      isDark ? Colors.white : const Color(0xFF006400),
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
+    return Scaffold(
+      appBar: AppBar(title: Text(tr('My Account', 'حسابي'))),
+      body: ValueListenableBuilder<Map<String, dynamic>?>(
+        valueListenable: AppState.profile,
+        builder: (context, profile, _) {
+          final name = (profile?['name'] ?? '').toString();
+          final email = (profile?['email'] ?? Supabase.instance.client.auth.currentUser?.email ?? '').toString();
+          final avatar = profile?['avatar_url'] as String?;
+
+          return RefreshIndicator(
+            onRefresh: () => ProfileService.load().catchError((_) => null),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 28, 20, 20),
+              children: [
+                Center(
+                  child: GestureDetector(
+                    onTap: () => Navigator.pushNamed(context, EditProfileScreen.routeName),
+                    child: Stack(
+                      children: [
+                        UserAvatar(url: avatar, name: name, radius: 56),
+                        PositionedDirectional(
+                          end: 0,
+                          bottom: 0,
+                          child: CircleAvatar(
+                            radius: 17,
+                            backgroundColor: primary,
+                            child: const Icon(Icons.camera_alt, size: 17, color: Colors.white),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
-              ),
-              body: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Column(
-                  children: [
-                    const SizedBox(height: 30),
-                    CircleAvatar(
-                      radius: 80,
-                      backgroundImage:
-                      const AssetImage('assets/images/user.png'),
-                      backgroundColor:
-                      isDark ? Colors.grey[800] : Colors.grey[200],
-                    ),
-                    const SizedBox(height: 15),
-                    Text(
-                      name,
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        color: isDark ? Colors.white : Colors.black,
-                      ),
-                    ),
-                    const SizedBox(height: 40),
-                    _ProfileButton(
-                      title: lang == 'en' ? 'My Orders' : 'طلباتي',
-                      icon: Icons.shopping_bag_outlined,
-                      onTap: () =>
-                          Navigator.pushNamed(context, OrdersScreen.routeName),
-                    ),
-                    const SizedBox(height: 15),
-                    _ProfileButton(
-                      title: lang == 'en' ? 'Edit Profile' : 'تعديل الحساب',
-                      icon: Icons.edit_outlined,
-                      onTap: () =>
-                          Navigator.pushNamed(context, EditProfileScreen.routeName),
-                    ),
-                    const SizedBox(height: 15),
-                    _ProfileButton(
-                      title: lang == 'en' ? 'Settings' : 'الإعدادات',
-                      icon: Icons.settings_outlined,
-                      onTap: () =>
-                          Navigator.pushNamed(context, SettingsScreen.routeName),
-                    ),
-                    const SizedBox(height: 15),
-                    _ProfileButton(
-                      title: lang == 'en' ? 'Logout' : 'تسجيل الخروج',
-                      icon: Icons.logout,
-                      isLogout: true,
-                      onTap: () {
-                        _showLogoutDialog(context);
-                      },
-                    ),
-                  ],
+                const SizedBox(height: 14),
+                Text(
+                  name.isEmpty ? tr('Welcome!', 'أهلاً بك!') : name,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
                 ),
-              ),
-            );
-          },
-        );
-      },
+                if (email.isNotEmpty)
+                  Text(email, textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)),
+                const SizedBox(height: 28),
+                _tile(context, Icons.receipt_long_outlined, tr('My Orders', 'طلباتي'),
+                    () => Navigator.pushNamed(context, OrdersScreen.routeName)),
+                _tile(context, Icons.edit_outlined, tr('Edit Profile', 'تعديل الحساب'),
+                    () => Navigator.pushNamed(context, EditProfileScreen.routeName)),
+                _tile(context, Icons.settings_outlined, tr('Settings', 'الإعدادات'),
+                    () => Navigator.pushNamed(context, SettingsScreen.routeName)),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.red,
+                    side: const BorderSide(color: Colors.red),
+                    minimumSize: const Size.fromHeight(50),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  icon: const Icon(Icons.logout),
+                  label: Text(tr('Log out', 'تسجيل الخروج'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                  onPressed: () => _logout(context),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _tile(BuildContext context, IconData icon, String title, VoidCallback onTap) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: primary.withValues(alpha: 0.12),
+          child: Icon(icon, color: primary),
+        ),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: onTap,
+      ),
     );
   }
 }
 
-class _ProfileButton extends StatelessWidget {
-  final String title;
-  final IconData icon;
-  final VoidCallback onTap;
-  final bool isLogout;
+/// The customer's photo, or their first letter when there is no photo.
+class UserAvatar extends StatelessWidget {
+  final String? url;
+  final String name;
+  final double radius;
 
-  const _ProfileButton({
-    required this.title,
-    required this.icon,
-    required this.onTap,
-    this.isLogout = false,
-  });
+  const UserAvatar({super.key, required this.url, required this.name, this.radius = 50});
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    return SizedBox(
-      width: double.infinity,
-      height: 55,
-      child: ElevatedButton.icon(
-        onPressed: onTap,
-        icon: Icon(
-          icon,
-          color: isLogout ? Colors.red : colors.onPrimary,
-        ),
-        label: Text(
-          title,
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.bold,
-            color: isLogout ? Colors.red : colors.onPrimary,
-          ),
-        ),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: isLogout ? Colors.transparent : colors.primary,
-          side: isLogout ? const BorderSide(color: Colors.red) : null,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
-        ),
-      ),
+    final primary = Theme.of(context).colorScheme.primary;
+    final initial = name.trim().isEmpty ? null : name.trim()[0].toUpperCase();
+    return CircleAvatar(
+      radius: radius,
+      backgroundColor: primary.withValues(alpha: 0.15),
+      foregroundImage: url == null || url!.isEmpty ? null : NetworkImage(url!),
+      child: initial == null
+          ? Icon(Icons.person, size: radius, color: primary)
+          : Text(initial, style: TextStyle(fontSize: radius * 0.8, color: primary, fontWeight: FontWeight.bold)),
     );
   }
 }
