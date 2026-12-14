@@ -149,6 +149,7 @@ export default function Respond() {
             {order.governorate && <span className="tag">{t('governorate')}: {order.governorate}</span>}
             {km !== null && <span className="tag green">{km} {t('away')}</span>}
             {order.customer_phone && <span className="tag">{t('phone')}: {order.customer_phone}</span>}
+            {order.delivery_address && <span className="tag">{t('address')}: {order.delivery_address}</span>}
             {map && (
               <a className="tag link" href={map} target="_blank" rel="noreferrer">
                 {t('openMap')} ↗
