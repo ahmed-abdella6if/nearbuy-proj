@@ -62,6 +62,7 @@ void showMessage(BuildContext context, String text, {bool error = false, SnackBa
       backgroundColor: error ? Colors.red.shade700 : null,
       behavior: SnackBarBehavior.floating,
       duration: const Duration(seconds: 3),
+      persist: false, // otherwise a message with a button never closes
       action: action,
     ),
   );
